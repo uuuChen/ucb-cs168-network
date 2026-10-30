@@ -104,6 +104,58 @@ class UDP:
             f"len {self.len}, cksum 0x{self.cksum:x})"
 
 # TODO feel free to add helper functions if you'd like
+IPV4_PROTO_ICMP = 1
+IPV4_PROTO_UDP = 17
+
+ICMP_TYPE_DESTINATION_UNREACHABLE = 3
+ICMP_TYPE_TIME_EXCEEDED = 11
+ICMP_CODE_TTL_EXPIRED = 0
+ICMP_CODE_PORT_UNREACHABLE = 3
+
+IPV4_MIN_HEADER_LEN = 20
+ICMP_HEADER_LEN = 8
+UDP_HEADER_LEN = 8
+
+def parse_response(buf: bytes):
+    if len(buf) < IPV4_MIN_HEADER_LEN:
+        return None
+
+    outer = IPv4(buf)
+    if outer.version != 4 or outer.header_len < IPV4_MIN_HEADER_LEN \
+        or outer.proto != IPV4_PROTO_ICMP:
+        return None
+
+    icmp_start = outer.header_len
+    if len(buf) < icmp_start + ICMP_HEADER_LEN:
+        return None
+    icmp = ICMP(buf[icmp_start:])
+    if icmp.type not in [ICMP_TYPE_DESTINATION_UNREACHABLE, ICMP_TYPE_TIME_EXCEEDED]:
+        return None
+    if icmp.type == ICMP_TYPE_TIME_EXCEEDED and icmp.code != ICMP_CODE_TTL_EXPIRED:
+        return None
+
+    inner_start = icmp_start + ICMP_HEADER_LEN
+    if len(buf) < inner_start + IPV4_MIN_HEADER_LEN:
+        return None
+    inner = IPv4(buf[inner_start:])
+    if inner.version != 4 or inner.header_len < IPV4_MIN_HEADER_LEN \
+        or inner.proto != IPV4_PROTO_UDP:
+        return None
+
+    udp_start = inner_start + inner.header_len
+    if len(buf) < udp_start + UDP_HEADER_LEN:
+        return None
+    udp = UDP(buf[udp_start:])
+    return outer, icmp, inner, udp
+
+def id_to_port(id: int) -> int:
+    return TRACEROUTE_PORT_NUMBER + id - 1
+
+def port_to_id(port: int) -> int:
+    return port - TRACEROUTE_PORT_NUMBER + 1
+
+def id_to_ttl(id: int) -> int:
+    return int((id-1) / PROBE_ATTEMPT_COUNT) + 1
 
 def traceroute(sendsock: util.Socket, recvsock: util.Socket, ip: str) \
         -> list[list[str]]:
@@ -128,23 +180,44 @@ def traceroute(sendsock: util.Socket, recvsock: util.Socket, ip: str) \
     # TODO Add your implementation
     msg = "traceroute probe"
     routers = [[] for _ in range(TRACEROUTE_MAX_TTL)]
-    for ttl in range(1, TRACEROUTE_MAX_TTL+1):
-        seenIps = dict()
+    send_id = 0
+    for send_ttl in range(1, TRACEROUTE_MAX_TTL+1):
+        send_ports = set()
+        seen_ips = dict()
+
         for _ in range(1, PROBE_ATTEMPT_COUNT+1):
-            sendsock.set_ttl(ttl)
-            nbytes = sendsock.sendto(msg.encode(), (ip, TRACEROUTE_PORT_NUMBER))
-            if recvsock.recv_select():
-                bytes, (host, port) = recvsock.recvfrom()
-                ipv4 = IPv4(bytes)
-                router_ip = ipv4.src
-                if router_ip not in seenIps:
-                    seenIps[router_ip] = True
-                    routers[ttl-1].append(router_ip)
-                    
-                if ipv4.src == ip:
-                    routers = routers[:ttl-1]
-                    routers.append([ip])
-                    return routers
+            sendsock.set_ttl(send_ttl)
+            send_id += 1
+            send_port = id_to_port(send_id)
+            send_ports.add(send_port)
+            _ = sendsock.sendto(msg.encode(), (ip, send_port))
+
+        while len(send_ports) > 0 and recvsock.recv_select():
+            bytes, _ = recvsock.recvfrom()
+
+            parsed = parse_response(bytes)
+            if parsed is None:
+                continue
+            outer, icmp, inner, udp = parsed
+
+            port = udp.dst_port
+            router_ip = outer.src
+
+            if inner.dst != ip or port not in send_ports:
+                continue
+            send_ports.discard(port)
+
+            if router_ip not in seen_ips:
+                seen_ips[router_ip] = True
+                routers[send_ttl-1].append(router_ip)
+
+            if router_ip == ip:
+                routers[send_ttl-1] = [ip]
+                break
+
+        util.print_result(routers[send_ttl-1], send_ttl)
+        if ip in routers[send_ttl-1]:
+            return routers[:send_ttl]
 
     return routers
 
