@@ -105,7 +105,7 @@ func Dijkstra(n int, edges [][]int, src int) []int {
 // Assume n >= 1, src and edge endpoints are in [0, n), and sums fit in int.
 // Target: O(VE)
 func BellmanFord(n int, edges [][]int, src int) (dist []int, ok bool) {
-	graph := buildGraph(edges, true)
+	// graph := buildGraph(edges, true)
 
 	dist = make([]int, n)
 	for i := range dist {
@@ -115,19 +115,18 @@ func BellmanFord(n int, edges [][]int, src int) (dist []int, ok bool) {
 
 	ok = true
 	for i := range n {
-		prevRoundDists := append([]int{}, dist...)
-		for from := range n {
-			if prevRoundDists[from] == math.MaxInt {
+		for _, edge := range edges {
+			from, to, weight := edge[0], edge[1], edge[2]
+
+			if dist[from] == math.MaxInt {
 				continue
 			}
 
-			for _, edge := range graph[from] {
-				newRoundDist := prevRoundDists[from] + edge.Weight
-				if newRoundDist < dist[edge.To] {
-					dist[edge.To] = newRoundDist
-					if i == n-1 {
-						ok = false
-					}
+			newRoundDist := dist[from] + weight
+			if newRoundDist < dist[to] {
+				dist[to] = newRoundDist
+				if i == n-1 {
+					ok = false
 				}
 			}
 		}
