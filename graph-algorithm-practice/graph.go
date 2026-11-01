@@ -35,18 +35,21 @@ func (h *Heap) Pop() any {
 
 type graph map[int][]edge
 
-func buildGraph(edges [][]int) graph {
+func buildGraph(edges [][]int, directed bool) graph {
 	graph := map[int][]edge{}
 	for _, e := range edges {
-		node1, node2, dist := e[0], e[1], e[2]
-		graph[node1] = append(graph[node1], edge{
-			To:     node2,
+		from, to, dist := e[0], e[1], e[2]
+		graph[from] = append(graph[from], edge{
+			To:     to,
 			Weight: dist,
 		})
-		graph[node2] = append(graph[node2], edge{
-			To:     node1,
-			Weight: dist,
-		})
+
+		if !directed {
+			graph[to] = append(graph[to], edge{
+				To:     from,
+				Weight: dist,
+			})
+		}
 	}
 	return graph
 }
@@ -56,7 +59,7 @@ func buildGraph(edges [][]int) graph {
 // All edge weights are non-negative.
 // Target: O((V+E) log V)
 func Dijkstra(n int, edges [][]int, src int) []int {
-	graph := buildGraph(edges)
+	graph := buildGraph(edges, false)
 
 	h := &Heap{heapItem{Node: src, Priority: 0}}
 	heap.Init(h)
@@ -102,7 +105,34 @@ func Dijkstra(n int, edges [][]int, src int) []int {
 // Assume n >= 1, src and edge endpoints are in [0, n), and sums fit in int.
 // Target: O(VE)
 func BellmanFord(n int, edges [][]int, src int) (dist []int, ok bool) {
-	panic("TODO")
+	graph := buildGraph(edges, true)
+
+	dist = make([]int, n)
+	for i := range dist {
+		dist[i] = math.MaxInt
+	}
+	dist[src] = 0
+
+	ok = true
+	for i := range n {
+		prevRoundDists := append([]int{}, dist...)
+		for from := range n {
+			if prevRoundDists[from] == math.MaxInt {
+				continue
+			}
+
+			for _, edge := range graph[from] {
+				newRoundDist := prevRoundDists[from] + edge.Weight
+				if newRoundDist < dist[edge.To] {
+					dist[edge.To] = newRoundDist
+					if i == n-1 {
+						ok = false
+					}
+				}
+			}
+		}
+	}
+	return
 }
 
 // Prim returns the MST total weight.
