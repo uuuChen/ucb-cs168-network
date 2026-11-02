@@ -134,6 +134,60 @@ func BellmanFord(n int, edges [][]int, src int) (dist []int, ok bool) {
 	return
 }
 
+// FloydWarshall returns all-pairs shortest distances in a directed graph.
+// Each edge is {from, to, weight}; negative edge weights are allowed.
+// dist[i][j] is the shortest distance from i to j; dist[i][i] is 0.
+// Return math.MaxInt for unreachable pairs (finite distances must be smaller).
+// ok is false if any negative-weight cycle exists, even in a disconnected component;
+// in that case, the returned distances are unspecified.
+// Assume n >= 1, edge endpoints are in [0, n), and sums fit in int.
+// Target: O(V^3) time, O(V^2) space
+func FloydWarshall(n int, edges [][]int) (dist [][]int, ok bool) {
+	dist = make([][]int, n)
+	for i := range dist {
+		dist[i] = make([]int, n)
+	}
+
+	for i := 0; i < n; i++ {
+		for j := 0; j < n; j++ {
+			if i == j {
+				dist[i][j] = 0
+			} else {
+				dist[i][j] = math.MaxInt
+			}
+		}
+	}
+
+	for _, edge := range edges {
+		from, to, weight := edge[0], edge[1], edge[2]
+		dist[from][to] = min(dist[from][to], weight)
+	}
+
+	for k := 0; k < n; k++ {
+		for i := 0; i < n; i++ {
+			for j := 0; j < n; j++ {
+				if dist[i][k] == math.MaxInt || dist[k][j] == math.MaxInt {
+					continue
+				}
+				d := dist[i][k] + dist[k][j]
+				if d < dist[i][j] {
+					dist[i][j] = d
+				}
+			}
+		}
+	}
+
+	ok = true
+	for i := 0; i < n; i++ {
+		if dist[i][i] < 0 {
+			ok = false
+			break
+		}
+	}
+
+	return
+}
+
 // Prim returns the MST total weight.
 // ok is false if the graph is disconnected.
 // Negative edge weights are allowed.
