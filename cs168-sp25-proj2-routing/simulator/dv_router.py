@@ -99,7 +99,15 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stage 2 #####
+        if packet.dst not in self.table:
+            print(packet.dst, " not exist\n", self.table)
+            return
+        
+        entry = self.table[packet.dst]
+        if entry.latency >= INFINITY:
+            return
 
+        self.send(packet=packet, port=entry.port)
         ##### End Stage 2 #####
 
     def send_routes(self, force=False, single_port=None):
