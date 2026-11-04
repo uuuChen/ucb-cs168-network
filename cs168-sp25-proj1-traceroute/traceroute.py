@@ -38,7 +38,20 @@ class IPv4:
     dst: str
 
     def __init__(self, buffer: bytes):
-        pass  # TODO
+        self.version = buffer[0] >> 4
+        self.header_len = (buffer[0] & 0x0F) * 4
+        self.tos = buffer[1]
+        self.length = int.from_bytes(buffer[2:4], byteorder='big')
+        self.id = int.from_bytes(buffer[4:6], byteorder='big')
+        self.flags = buffer[6] >> 5
+        flags_and_offset = int.from_bytes(buffer[6:8], byteorder='big')
+        self.frag_offset = flags_and_offset & 0x1FFF
+        self.ttl = buffer[8]
+        self.proto = buffer[9]
+        self.cksum = int.from_bytes(buffer[10:12], byteorder='big')
+        self.src = '{}.{}.{}.{}'.format(buffer[12], buffer[13], buffer[14], buffer[15])
+        self.dst = '{}.{}.{}.{}'.format(buffer[16], buffer[17], buffer[18], buffer[19])
+
 
     def __str__(self) -> str:
         return f"IPv{self.version} (tos 0x{self.tos:x}, ttl {self.ttl}, " + \
@@ -60,8 +73,10 @@ class ICMP:
     cksum: int
 
     def __init__(self, buffer: bytes):
-        pass  # TODO
-
+        self.type = buffer[0]
+        self.code = buffer[1]
+        self.cksum = int.from_bytes(buffer[2:4], byteorder='big')
+    
     def __str__(self) -> str:
         return f"ICMP (type {self.type}, code {self.code}, " + \
             f"cksum 0x{self.cksum:x})"
@@ -79,7 +94,10 @@ class UDP:
     cksum: int
 
     def __init__(self, buffer: bytes):
-        pass  # TODO
+        self.src_port = int.from_bytes(buffer[0:2], byteorder='big')
+        self.dst_port = int.from_bytes(buffer[2:4], byteorder='big')
+        self.len = int.from_bytes(buffer[4:6], byteorder='big')
+        self.cksum = int.from_bytes(buffer[6:8], byteorder='big')
 
     def __str__(self) -> str:
         return f"UDP (src_port {self.src_port}, dst_port {self.dst_port}, " + \
@@ -108,13 +126,31 @@ def traceroute(sendsock: util.Socket, recvsock: util.Socket, ip: str) \
     """
 
     # TODO Add your implementation
+    msg = "traceroute probe"
+    routers = [[] for _ in range(TRACEROUTE_MAX_TTL)]
     for ttl in range(1, TRACEROUTE_MAX_TTL+1):
-        util.print_result([], ttl)
-    return []
+        seenIps = dict()
+        for _ in range(1, PROBE_ATTEMPT_COUNT+1):
+            sendsock.set_ttl(ttl)
+            nbytes = sendsock.sendto(msg.encode(), (ip, TRACEROUTE_PORT_NUMBER))
+            if recvsock.recv_select():
+                bytes, (host, port) = recvsock.recvfrom()
+                ipv4 = IPv4(bytes)
+                router_ip = ipv4.src
+                if router_ip not in seenIps:
+                    seenIps[router_ip] = True
+                    routers[ttl-1].append(router_ip)
+                    
+                if ipv4.src == ip:
+                    routers = routers[:ttl-1]
+                    routers.append([ip])
+                    return routers
+
+    return routers
 
 
 if __name__ == '__main__':
     args = util.parse_args()
     ip_addr = util.gethostbyname(args.host)
     print(f"traceroute to {args.host} ({ip_addr})")
-    traceroute(util.Socket.make_udp(), util.Socket.make_icmp(), ip_addr)
+    print(traceroute(util.Socket.make_udp(), util.Socket.make_icmp(), ip_addr))
