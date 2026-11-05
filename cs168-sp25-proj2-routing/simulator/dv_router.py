@@ -149,7 +149,23 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stages 4, 10 #####
+        latency = route_latency + self.ports.get_latency(port)
+        current = self.table.get(route_dst)
 
+        accept = (
+            current is None                
+            or current.port == port        
+            or latency < current.latency  
+        )
+        if not accept:
+            return
+
+        self.table[route_dst] = TableEntry(
+            dst=route_dst,
+            port=port,
+            latency=latency,
+            expire_time=api.current_time() + self.ROUTE_TTL,
+        )
         ##### End Stages 4, 10 #####
 
     def handle_link_up(self, port, latency):
@@ -180,3 +196,11 @@ class DVRouter(DVRouterBase):
         ##### End Stage 10B #####
 
     # Feel free to add any helper methods!
+    def upsert_entry_to_table(self, dst, port, latency, expire_time):
+        entry = TableEntry(
+            dst=dst, 
+            port=port, 
+            latency=latency, 
+            expire_time=expire_time,
+        )
+        self.table[dst] = entry
