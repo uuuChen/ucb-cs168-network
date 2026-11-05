@@ -24,7 +24,7 @@ class DVRouter(DVRouterBase):
 
     # -----------------------------------------------
     # At most one of these should ever be on at once
-    SPLIT_HORIZON = False
+    SPLIT_HORIZON = True
     POISON_REVERSE = False
     # -----------------------------------------------
 
@@ -125,9 +125,13 @@ class DVRouter(DVRouterBase):
         ##### Begin Stages 3, 6, 7, 8, 10 #####
         for host, entry in self.table.items():
             for port in self.ports.get_all_ports():
-                if self.SPLIT_HORIZON and entry.port == port:
-                    continue
-                self.send_route(port, entry.dst, entry.latency)
+                latency = entry.latency
+                if entry.port == port:
+                    if self.SPLIT_HORIZON:
+                        continue
+                    elif self.POISON_REVERSE:
+                        latency = INFINITY
+                self.send_route(port, entry.dst, latency)
         ##### End Stages 3, 6, 7, 8, 10 #####
 
     def expire_routes(self):
