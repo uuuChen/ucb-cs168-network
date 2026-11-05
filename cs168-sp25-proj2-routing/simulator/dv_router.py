@@ -125,6 +125,8 @@ class DVRouter(DVRouterBase):
         ##### Begin Stages 3, 6, 7, 8, 10 #####
         for host, entry in self.table.items():
             for port in self.ports.get_all_ports():
+                if self.SPLIT_HORIZON and entry.port == port:
+                    continue
                 self.send_route(port, entry.dst, entry.latency)
         ##### End Stages 3, 6, 7, 8, 10 #####
 
