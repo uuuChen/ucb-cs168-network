@@ -131,7 +131,7 @@ class DVRouter(DVRouterBase):
                         continue
                     elif self.POISON_REVERSE:
                         latency = INFINITY
-                self.send_route(port, entry.dst, latency)
+                self.send_route(port, entry.dst, min(latency, INFINITY))
         ##### End Stages 3, 6, 7, 8, 10 #####
 
     def expire_routes(self):
