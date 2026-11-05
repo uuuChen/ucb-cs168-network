@@ -135,7 +135,9 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stages 5, 9 #####
-
+        expired = [host for host, entry in self.table.items() if entry.has_expired]
+        for host in expired:
+            self.table.pop(host)
         ##### End Stages 5, 9 #####
 
     def handle_route_advertisement(self, route_dst, route_latency, port):
