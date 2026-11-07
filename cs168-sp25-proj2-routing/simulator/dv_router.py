@@ -58,6 +58,7 @@ class DVRouter(DVRouterBase):
         self.table.owner = self
 
         ##### Begin Stage 10A #####
+        self.history = dict() # (port, dst) -> latency
 
         ##### End Stage 10A #####
 
@@ -110,6 +111,15 @@ class DVRouter(DVRouterBase):
         self.send(packet=packet, port=entry.port)
         ##### End Stage 2 #####
 
+    def advertisement_has_changed(self, port, cur_dst, cur_latency):
+        key = (port, cur_dst)
+        if key not in self.history:
+            return True
+
+        last_latency = self.history[key]
+        return last_latency != cur_latency
+        
+    
     def send_routes(self, force=False, single_port=None):
         """
         Send route advertisements for all routes in the table.
@@ -131,7 +141,11 @@ class DVRouter(DVRouterBase):
                         continue
                     elif self.POISON_REVERSE:
                         latency = INFINITY
-                self.send_route(port, entry.dst, min(latency, INFINITY))
+
+                latency = min(latency, INFINITY)
+                if force or self.advertisement_has_changed(port, entry.dst, latency):
+                    self.history[(port, entry.dst)] = latency
+                    self.send_route(port, entry.dst, latency)
         ##### End Stages 3, 6, 7, 8, 10 #####
 
     def expire_routes(self):
@@ -182,6 +196,8 @@ class DVRouter(DVRouterBase):
             latency=latency,
             expire_time=api.current_time() + self.ROUTE_TTL,
         )
+
+        self.send_routes(force=False)
         ##### End Stages 4, 10 #####
 
     def handle_link_up(self, port, latency):
