@@ -141,9 +141,17 @@ class DVRouter(DVRouterBase):
         """
         
         ##### Begin Stages 5, 9 #####
-        expired = [host for host, entry in self.table.items() if entry.has_expired]
-        for host in expired:
-            self.table.pop(host)
+        expired = [entry for host, entry in self.table.items() if entry.has_expired]
+        for entry in expired:
+            if self.POISON_EXPIRED:
+                  self.table[entry.dst] = TableEntry(
+                    dst=entry.dst,
+                    port=entry.port,
+                    latency=INFINITY,
+                    expire_time=api.current_time() + self.ROUTE_TTL,
+                )
+            else:
+                self.table.pop(entry.dst)
         ##### End Stages 5, 9 #####
 
     def handle_route_advertisement(self, route_dst, route_latency, port):
