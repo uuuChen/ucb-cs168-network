@@ -622,12 +622,12 @@ class StudentUSocket(StudentUSocketBase):
     # Hint: data = packet.app[self.rcv.nxt |MINUS| packet.tcp.seq:]
     while not self.rx_queue.empty():
       (next_seq, next_p) = self.rx_queue.peek()
-      if next_seq != self.rcv.nxt:
+      if self.rcv.nxt | LT | next_seq:
         self.set_pending_ack()
         break
       else:
         self.rx_queue.pop()
-        payload = next_p.app[self.rcv.nxt |MINUS| next_p.tcp.seq:]
+        payload = next_p.app[self.rcv.nxt |MINUS| next_seq:]
         self.handle_accepted_seg(seg, payload)
       
 
