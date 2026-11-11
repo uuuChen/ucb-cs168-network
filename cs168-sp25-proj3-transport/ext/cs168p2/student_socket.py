@@ -601,15 +601,16 @@ class StudentUSocket(StudentUSocketBase):
                         CLOSE_WAIT, CLOSING, LAST_ACK, TIME_WAIT):
       if self.acceptable_seg(seg, payload):
         ## Start of Stage 2.1 ##
-        if seg.seq == self.rcv.nxt:
-          self.handle_accepted_seg(seg, payload)
-        else:
-          self.set_pending_ack()
+        # if seg.seq == self.rcv.nxt:
+        #   self.handle_accepted_seg(seg, payload)
+        # else:
+        #   self.set_pending_ack()
         
         ## End of Stage 2.1 ##
         pass
         ## Start of Stage 3.1 ##
         # you may need to remove Stage 2's code.
+        self.rx_queue.push(p)
 
         ## End of Stage 3.1 ##
       else:
@@ -619,6 +620,16 @@ class StudentUSocket(StudentUSocketBase):
     ## Start of Stage 3.2 ##
     # checking recv queue
     # Hint: data = packet.app[self.rcv.nxt |MINUS| packet.tcp.seq:]
+    while not self.rx_queue.empty():
+      (next_seq, next_p) = self.rx_queue.peek()
+      if next_seq != self.rcv.nxt:
+        self.set_pending_ack()
+        break
+      else:
+        self.rx_queue.pop()
+        payload = next_p.app[self.rcv.nxt |MINUS| next_p.tcp.seq:]
+        self.handle_accepted_seg(seg, payload)
+      
 
     ## End of Stage 3.2 ##
 
