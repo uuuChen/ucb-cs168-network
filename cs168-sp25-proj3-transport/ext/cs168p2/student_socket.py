@@ -624,11 +624,12 @@ class StudentUSocket(StudentUSocketBase):
     # checking recv queue
     # Hint: data = packet.app[self.rcv.nxt |MINUS| packet.tcp.seq:]
     while not self.rx_queue.empty():
+      # rcv.nxt <= seq_no (seg_head) < rnxtpwnd || rcv.nxt <= seq_tail < rnxtpwnd
       (next_seq, next_p) = self.rx_queue.peek()
       if self.rcv.nxt | LT | next_seq:
         self.set_pending_ack()
         break
-      else: # rcv.nxt > seq_no 
+      else: # rcv.nxt >= seq_no
         self.rx_queue.pop()
         payload = next_p.app[self.rcv.nxt |MINUS| next_seq:]
         self.handle_accepted_seg(seg, payload)
