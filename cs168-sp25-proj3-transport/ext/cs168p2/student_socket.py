@@ -508,7 +508,7 @@ class StudentUSocket(StudentUSocketBase):
       if rcv.wnd == 0:
         return seg.seq |EQ| rcv.nxt  # ACKs can be accepted
       elif rcv.wnd |GT| 0:
-        return rcv.nxt |GE| seg.seq and seg.seq |LT| rnxtpwnd
+        return rcv.nxt |LE| seg.seq and seg.seq |LT| rnxtpwnd
     elif seg_len > 0 and rcv.wnd |GT| 0:
       seqplenm1 = seg.seq |PLUS| seg_len
       seqplenm1 = seqplenm1 |MINUS| 1
@@ -565,6 +565,9 @@ class StudentUSocket(StudentUSocketBase):
     if (p.tcp.SYN or p.tcp.FIN or p.tcp.payload) and not retxed:
 
       ## Start of Stage 4.4 ##
+      if len(p.tcp.payload) > 0:
+        self.snd.nxt = p.tcp.seq | PLUS | len(p.tcp.payload)
+      
 
       ## End of Stage 4.4 ##
       pass
@@ -587,7 +590,7 @@ class StudentUSocket(StudentUSocketBase):
     """
     seg = p.tcp
     payload = p.app
-
+    
     assert self.state not in (SYN_RECEIVED, LISTEN)
 
     if self.state is CLOSED:
@@ -625,7 +628,7 @@ class StudentUSocket(StudentUSocketBase):
       if self.rcv.nxt | LT | next_seq:
         self.set_pending_ack()
         break
-      else:
+      else: # rcv.nxt > seq_no 
         self.rx_queue.pop()
         payload = next_p.app[self.rcv.nxt |MINUS| next_seq:]
         self.handle_accepted_seg(seg, payload)
@@ -737,6 +740,7 @@ class StudentUSocket(StudentUSocketBase):
     acceptable_seg()
     """
     ## Start of Stage 4.2 ##
+    self.snd.una = seg.ack
 
     ## End of Stage 4.2 ##
 
@@ -790,6 +794,10 @@ class StudentUSocket(StudentUSocketBase):
     # fifth, check ACK field
     if self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2, CLOSE_WAIT, CLOSING):
       ## Start of Stage 4.1 ##
+      if snd.una |LT| seg.ack and seg.ack |LE| snd.nxt:
+        self.handle_accepted_ack(seg)
+      else:
+        continue_after_ack = False
 
       ## End of Stage 4.1 ##
 
@@ -832,7 +840,7 @@ class StudentUSocket(StudentUSocketBase):
     assert not seg.SYN
     if not seg.ACK:
       return
-
+    
     continue_after_ack = self.check_ack(seg)
     if not continue_after_ack:
       return
@@ -860,11 +868,22 @@ class StudentUSocket(StudentUSocketBase):
     bytes_sent = 0
 
     ## Start of Stage 4.3 ##
-    remaining = 0
+    remaining = snd.una + snd.wnd - snd.nxt
     while remaining > 0:
-
+      if len(self.tx_data) == 0:
+        break
+      
+      send_bytes = min(min(remaining, self.mss), len(self.tx_data))
+      
+      payload = self.tx_data[:send_bytes]
+      self.tx_data = self.tx_data[send_bytes:]
+      
+      p = self.new_packet(data=payload)
+      self.tx(p)
+      
       num_pkts += 1
       bytes_sent += len(payload)
+      remaining -= len(payload)
 
     self.log.debug("sent {0} packets with {1} bytes total".format(num_pkts, bytes_sent))
     ## End of Stage 4.3 ##
