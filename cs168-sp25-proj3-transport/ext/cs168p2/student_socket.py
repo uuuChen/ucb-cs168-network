@@ -794,7 +794,7 @@ class StudentUSocket(StudentUSocketBase):
     # fifth, check ACK field
     if self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2, CLOSE_WAIT, CLOSING):
       ## Start of Stage 4.1 ##
-      if snd.una |LT| seg.ack and seg.ack |LE| snd.nxt:
+      if snd.una |LE| seg.ack and seg.ack |LE| snd.nxt:
         self.handle_accepted_ack(seg)
       else:
         continue_after_ack = False
