@@ -478,6 +478,7 @@ class StudentUSocket(StudentUSocketBase):
       self._delete_tcb()
     elif self.state is ESTABLISHED:
       ## Start of Stage 7.1 ##
+      self.fin_ctrl.set_pending(FIN_WAIT_1)
 
       ## End of Stage 7.1 ##
       pass
@@ -783,6 +784,21 @@ class StudentUSocket(StudentUSocketBase):
 
 
     ## Start of Stage 7.2 ##
+    if self.state is FIN_WAIT_1:
+      if seg.FIN and seg.ACK:
+        self.state = CLOSING
+        self.rcv.nxt = self.rcv.nxt | PLUS | 1
+        self.set_pending_ack()
+        # self.start_timer_timewait()
+      elif seg.FIN:
+        self.rcv.nxt = self.rcv.nxt | PLUS | 1
+        self.set_pending_ack()
+        self.state = CLOSING
+    elif self.state is FIN_WAIT_2:
+      if seg.FIN:
+        self.rcv.nxt = self.rcv.nxt | PLUS | 1
+        self.set_pending_ack()
+        self.start_timer_timewait()
 
     ## End of Stage 7.2 ##
 
@@ -814,12 +830,14 @@ class StudentUSocket(StudentUSocketBase):
     ## Start of Stage 6.3 ##
     ## Start of Stage 7.3 ##
     if self.state == FIN_WAIT_1:
-      pass
+      if self.fin_ctrl.acks_our_fin(seg.ack):
+        self.state = FIN_WAIT_2
     elif self.state == FIN_WAIT_2:
       if self.retx_queue.empty():
         self.set_pending_ack()
     elif self.state == CLOSING:
-      pass
+      if self.fin_ctrl.acks_our_fin(seg.ack):
+        self.start_timer_timewait()
     elif self.state == LAST_ACK:
       if self.fin_ctrl.acks_our_fin(seg.ack):
         self._delete_tcb()
