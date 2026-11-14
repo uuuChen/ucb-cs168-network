@@ -1,2 +1,10 @@
 # Windows download metadata
 *:Zone.Identifier
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Proj3 test outputs (pcap captures and autograder traces)
+*.pcap
+cs168-sp25-proj3-transport/ext/cs168p2/trace/

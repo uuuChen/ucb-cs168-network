@@ -336,7 +336,7 @@ class RetxQueue(object):
 
   def pop_upto(self, seq_no):
     """
-    seq_no is an int
+    seq_no is an intget_earliest_pkt
 
     Returns a list of tuples as defined by pop().
     Pops packets as long as their sequence number are < seq_no, or
@@ -478,6 +478,7 @@ class StudentUSocket(StudentUSocketBase):
       self._delete_tcb()
     elif self.state is ESTABLISHED:
       ## Start of Stage 7.1 ##
+      self.fin_ctrl.set_pending(FIN_WAIT_1)
 
       ## End of Stage 7.1 ##
       pass
@@ -485,6 +486,7 @@ class StudentUSocket(StudentUSocketBase):
       raise RuntimeError("close() is invalid in FIN_WAIT states")
     elif self.state is CLOSE_WAIT:
       ## Start of Stage 6.2 ##
+      self.fin_ctrl.set_pending(LAST_ACK)
 
       ## End of Stage 6.2 ##
       pass
@@ -508,7 +510,7 @@ class StudentUSocket(StudentUSocketBase):
       if rcv.wnd == 0:
         return seg.seq |EQ| rcv.nxt  # ACKs can be accepted
       elif rcv.wnd |GT| 0:
-        return rcv.nxt |GE| seg.seq and seg.seq |LT| rnxtpwnd
+        return rcv.nxt |LE| seg.seq and seg.seq |LT| rnxtpwnd
     elif seg_len > 0 and rcv.wnd |GT| 0:
       seqplenm1 = seg.seq |PLUS| seg_len
       seqplenm1 = seqplenm1 |MINUS| 1
@@ -542,7 +544,11 @@ class StudentUSocket(StudentUSocketBase):
     self.bind(dev.ip_addr, 0)
 
     ## Start of Stage 1.1 ##
-
+    self.snd.nxt = self.snd.iss
+    p = self.new_packet(ack=False, syn=True)
+    self.tx(p)
+    self.state = SYN_SENT
+    self.snd.nxt = self.snd.nxt | PLUS | 1
     ## End of Stage 1.1 ##
 
   def tx(self, p, retxed=False):
@@ -559,8 +565,13 @@ class StudentUSocket(StudentUSocketBase):
 
 
     if (p.tcp.SYN or p.tcp.FIN or p.tcp.payload) and not retxed:
+      p.tx_ts = self.stack.now
+      self.retx_queue.push(p)
 
       ## Start of Stage 4.4 ##
+      if len(p.tcp.payload) > 0:
+        self.snd.nxt = p.tcp.seq | PLUS | len(p.tcp.payload)
+      
 
       ## End of Stage 4.4 ##
       pass
@@ -583,23 +594,30 @@ class StudentUSocket(StudentUSocketBase):
     """
     seg = p.tcp
     payload = p.app
-
+    
     assert self.state not in (SYN_RECEIVED, LISTEN)
 
     if self.state is CLOSED:
       return
     ## Start of Stage 1.2 ##
+    elif self.state is SYN_SENT:
+      self.handle_synsent(seg)
 
     ## End of Stage 1.2 ##
     elif self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2,
                         CLOSE_WAIT, CLOSING, LAST_ACK, TIME_WAIT):
       if self.acceptable_seg(seg, payload):
         ## Start of Stage 2.1 ##
+        # if seg.seq == self.rcv.nxt:
+        #   self.handle_accepted_seg(seg, payload)
+        # else:
+        #   self.set_pending_ack()
         
         ## End of Stage 2.1 ##
         pass
         ## Start of Stage 3.1 ##
         # you may need to remove Stage 2's code.
+        self.rx_queue.push(p)
 
         ## End of Stage 3.1 ##
       else:
@@ -609,6 +627,17 @@ class StudentUSocket(StudentUSocketBase):
     ## Start of Stage 3.2 ##
     # checking recv queue
     # Hint: data = packet.app[self.rcv.nxt |MINUS| packet.tcp.seq:]
+    while not self.rx_queue.empty():
+      # rcv.nxt <= seq_no (seg_head) < rnxtpwnd || rcv.nxt <= seq_tail < rnxtpwnd
+      (next_seq, next_p) = self.rx_queue.peek()
+      if self.rcv.nxt | LT | next_seq:
+        self.set_pending_ack()
+        break
+      else: # rcv.nxt >= seq_no
+        self.rx_queue.pop()
+        payload = next_p.app[self.rcv.nxt |MINUS| next_seq:]
+        self.handle_accepted_seg(seg, payload)
+      
 
     ## End of Stage 3.2 ##
 
@@ -636,6 +665,9 @@ class StudentUSocket(StudentUSocketBase):
     if seg.ACK:
       if seg.ack |LE| self.snd.iss or seg.ack |GT| self.snd.nxt:
         return
+      
+      # self.snd.iss < self.ack <= self.snd.nxt
+      # self.snd.una <= self.ack <= self.snd.nxt
 
       if self.snd.una |LE| seg.ack and seg.ack |LE| self.snd.nxt:
         acceptable_ack = True
@@ -644,9 +676,14 @@ class StudentUSocket(StudentUSocketBase):
 
     if acceptable_ack:
       ## Start of Stage 1.3 ##
+      self.rcv.nxt = seg.seq | PLUS | 1
+      self.snd.una = self.snd.una | PLUS | 1
 
       if self.snd.una |GT| self.snd.iss:
-        pass
+        self.snd.nxt = seg.ack
+        self.state = ESTABLISHED
+        self.set_pending_ack()
+        self.update_window(seg)
 
       ## End of Stage 1.3 ##
 
@@ -658,6 +695,17 @@ class StudentUSocket(StudentUSocketBase):
     """
 
     ## Start of Stage 9.1 ##
+    R = self.stack.now - acked_pkt.tx_ts
+
+    if self.srtt == 0 and self.rttvar == 0:
+      self.srtt = R
+      self.rttvar = R / 2
+    else:
+      self.rttvar = (1 - self.beta) * self.rttvar + self.beta * abs(self.srtt - R)
+      self.srtt = (1 - self.alpha) * self.srtt + self.alpha * R
+
+    rto = self.srtt + max(self.G, self.K * self.rttvar)
+    self.rto = max(min(self.MAX_RTO, rto), self.MIN_RTO)
 
     ## End of Stage 9.1 ##
 
@@ -678,6 +726,10 @@ class StudentUSocket(StudentUSocketBase):
       payload = payload[:rcv.wnd] # Chop to size!
 
     ## Start of Stage 2.3 ##
+    self.rcv.nxt = self.rcv.nxt | PLUS | len(payload)
+    self.rcv.wnd = self.rcv.wnd | MINUS | len(payload)
+    self.rx_data += payload
+    self.set_pending_ack()
 
     ## End of Stage 2.3 ##
 
@@ -690,7 +742,7 @@ class StudentUSocket(StudentUSocketBase):
     """
 
     ## Start of Stage 5.1 ##
-    self.snd.wnd = self.TX_DATA_MAX # remove when implemented
+    self.snd.wnd = seg.win
     self.snd.wl1 = seg.seq
     self.snd.wl2 = seg.ack
 
@@ -704,18 +756,20 @@ class StudentUSocket(StudentUSocketBase):
     acceptable_seg()
     """
     ## Start of Stage 4.2 ##
+    self.snd.una = seg.ack
 
     ## End of Stage 4.2 ##
 
 
     ## Start of Stage 8.2 ##
+    acked_pkts = self.retx_queue.pop_upto(seg.ack)
+
 
     ## End of Stage 8.2 ##
 
 
     ## Start of Stage 9.2 ##
 
-    acked_pkts = [] # remove when implemented
     for (ackno, p) in acked_pkts:
       if not p.retxed:
         self.update_rto(p)
@@ -735,11 +789,30 @@ class StudentUSocket(StudentUSocketBase):
     self.log.info("Got FIN!")
 
     ## Start of Stage 6.1 ##
+    if self.state is ESTABLISHED:
+      self.rcv.nxt = seg.seq | PLUS | 1
+      self.set_pending_ack()
+      self.state = CLOSE_WAIT
 
     ## End of Stage 6.1 ##
 
 
     ## Start of Stage 7.2 ##
+    if self.state is FIN_WAIT_1:
+      if seg.FIN and seg.ACK:
+        self.state = CLOSING
+        self.rcv.nxt = self.rcv.nxt | PLUS | 1
+        self.set_pending_ack()
+        # self.start_timer_timewait()
+      elif seg.FIN:
+        self.rcv.nxt = self.rcv.nxt | PLUS | 1
+        self.set_pending_ack()
+        self.state = CLOSING
+    elif self.state is FIN_WAIT_2:
+      if seg.FIN:
+        self.rcv.nxt = self.rcv.nxt | PLUS | 1
+        self.set_pending_ack()
+        self.start_timer_timewait()
 
     ## End of Stage 7.2 ##
 
@@ -757,6 +830,10 @@ class StudentUSocket(StudentUSocketBase):
     # fifth, check ACK field
     if self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2, CLOSE_WAIT, CLOSING):
       ## Start of Stage 4.1 ##
+      if snd.una |LE| seg.ack and seg.ack |LE| snd.nxt:
+        self.handle_accepted_ack(seg)
+      else:
+        continue_after_ack = False
 
       ## End of Stage 4.1 ##
 
@@ -767,14 +844,17 @@ class StudentUSocket(StudentUSocketBase):
     ## Start of Stage 6.3 ##
     ## Start of Stage 7.3 ##
     if self.state == FIN_WAIT_1:
-      pass
+      if self.fin_ctrl.acks_our_fin(seg.ack):
+        self.state = FIN_WAIT_2
     elif self.state == FIN_WAIT_2:
       if self.retx_queue.empty():
         self.set_pending_ack()
     elif self.state == CLOSING:
-      pass
+      if self.fin_ctrl.acks_our_fin(seg.ack):
+        self.start_timer_timewait()
     elif self.state == LAST_ACK:
-      pass
+      if self.fin_ctrl.acks_our_fin(seg.ack):
+        self._delete_tcb()
     elif self.state == TIME_WAIT:
       # restart the 2 msl timeout
       self.set_pending_ack()
@@ -799,12 +879,14 @@ class StudentUSocket(StudentUSocketBase):
     assert not seg.SYN
     if not seg.ACK:
       return
-
+    
     continue_after_ack = self.check_ack(seg)
     if not continue_after_ack:
       return
 
     ## Start of Stage 2.2 ##
+    if self.state in (ESTABLISHED, FIN_WAIT_1, FIN_WAIT_2) and len(payload) > 0:
+      self.handle_accepted_payload(payload)
 
     ## End of Stage 2.2 ##
 
@@ -825,11 +907,22 @@ class StudentUSocket(StudentUSocketBase):
     bytes_sent = 0
 
     ## Start of Stage 4.3 ##
-    remaining = 0
+    remaining = snd.una + snd.wnd - snd.nxt
     while remaining > 0:
-
+      if len(self.tx_data) == 0:
+        break
+      
+      send_bytes = min(min(remaining, self.mss), len(self.tx_data))
+      
+      payload = self.tx_data[:send_bytes]
+      self.tx_data = self.tx_data[send_bytes:]
+      
+      p = self.new_packet(data=payload)
+      self.tx(p)
+      
       num_pkts += 1
       bytes_sent += len(payload)
+      remaining -= len(payload)
 
     self.log.debug("sent {0} packets with {1} bytes total".format(num_pkts, bytes_sent))
     ## End of Stage 4.3 ##
@@ -857,6 +950,9 @@ class StudentUSocket(StudentUSocketBase):
 
     ## Start of Stage 8.3 ##
     time_in_queue = 0 # modify when implemented
+    if not self.retx_queue.empty():
+      _, p = self.retx_queue.get_earliest_pkt()
+      time_in_queue = self.stack.now - p.tx_ts
 
     ## End of Stage 8.3 ##
 
@@ -865,7 +961,7 @@ class StudentUSocket(StudentUSocketBase):
       self.tx(p, retxed=True)
 
       ## Start of Stage 9.3 ##
-
+      self.rto = min(self.MAX_RTO, self.rto * 2)
       ## End of Stage 9.3 ##
 
   def set_pending_ack(self):
