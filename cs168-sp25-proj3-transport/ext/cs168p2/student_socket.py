@@ -336,7 +336,7 @@ class RetxQueue(object):
 
   def pop_upto(self, seq_no):
     """
-    seq_no is an int
+    seq_no is an intget_earliest_pkt
 
     Returns a list of tuples as defined by pop().
     Pops packets as long as their sequence number are < seq_no, or
@@ -565,6 +565,8 @@ class StudentUSocket(StudentUSocketBase):
 
 
     if (p.tcp.SYN or p.tcp.FIN or p.tcp.payload) and not retxed:
+      p.tx_ts = self.stack.now
+      self.retx_queue.push(p)
 
       ## Start of Stage 4.4 ##
       if len(p.tcp.payload) > 0:
@@ -749,6 +751,8 @@ class StudentUSocket(StudentUSocketBase):
 
 
     ## Start of Stage 8.2 ##
+    self.retx_queue.pop_upto(seg.ack)
+
 
     ## End of Stage 8.2 ##
 
@@ -936,6 +940,9 @@ class StudentUSocket(StudentUSocketBase):
 
     ## Start of Stage 8.3 ##
     time_in_queue = 0 # modify when implemented
+    if not self.retx_queue.empty():
+      _, p = self.retx_queue.get_earliest_pkt()
+      time_in_queue = self.stack.now - p.tx_ts
 
     ## End of Stage 8.3 ##
 
